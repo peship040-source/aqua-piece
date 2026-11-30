@@ -545,6 +545,13 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   user-select: none;
 }
 .ocean-item[aria-pressed="true"] { z-index: 2; }
+.ocean-swimmer {
+  left: 0;
+  top: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.ocean-swimmer .item-icon { transform: scaleX(var(--swim-facing, 1)); }
 .ocean-item.ocean-item-dragging {
   z-index: 3;
   transform: translate(-50%, -50%) scale(1.12);
@@ -552,6 +559,7 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   cursor: grabbing;
 }
 .ocean-item-art { display: block; }
+.ocean-swimmer .ocean-item-art { animation: ocean-bob ease-in-out infinite; }
 @media (prefers-reduced-motion: no-preference) {
   .ocean-item-art { animation: ocean-bob ease-in-out infinite; }
   .ocean-item-dragging .ocean-item-art { animation-play-state: paused; }

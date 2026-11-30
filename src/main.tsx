@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { animateTurn, createTileLayout, type Frame } from './animation'
 import { ItemIcon } from './components/ItemIcon'
 import { adjacent, playWithSteps, seededRng, stageFor, status, type Game } from './game/engine'
 import { ITEMS, itemForStage, type ItemDef } from './game/items'
 import { ENDLESS_DEF, earnedStars, STAGES, stageDef, type StageDef } from './game/stages'
+import { isOceanSwimmer, oceanSwim, type OceanSwimmer } from './oceanSwim'
 import { loadSave, recordClear, storeSave, type CurrentGame, type OceanPosition, type Progress, type Save } from './save'
 import { Board } from './pixi/Board'
 import { gems } from './pixi/textures'
@@ -829,18 +830,69 @@ const oceanSpots: OceanPosition[] = [
   { x: .18, y: .57 }, { x: .82, y: .57 }, { x: .21, y: .33 },
   { x: .5, y: .18 }, { x: .5, y: .43 }, { x: .79, y: .34 }, { x: .82, y: .77 },
 ]
-const oceanSwimmers = new Set(['tropical-fish', 'sea-turtle', 'jellyfish', 'seahorse'])
 type OceanPointer = PointerEvent & { currentTarget: HTMLButtonElement }
 
 function Ocean({ progress, place, back }: {
   progress: Progress; place: (id: string, position: OceanPosition) => void; back: () => void
 }) {
   const scene = useRef<HTMLDivElement>(null)
+  const swimmers = useRef(new Map<OceanSwimmer, HTMLButtonElement>())
   const gesture = useRef<{
     pointerId: number; startX: number; startY: number; offsetX: number; offsetY: number; moved: boolean
   }>(null)
   const [drag, setDrag] = useState<{ id: string; position: OceanPosition } | null>(null)
   const [selected, setSelected] = useState<ItemDef | null>(null)
+
+  useLayoutEffect(() => {
+    const container = scene.current
+    const buttons = swimmers.current
+    if (!container || !buttons.size) return
+
+    const preference = window.matchMedia(motionPreference)
+    let width = container.clientWidth
+    let height = container.clientHeight
+    let elapsed = 0
+    let previousFrame: number | undefined
+    let request = 0
+
+    function positionSwimmers() {
+      for (const [id, button] of buttons) {
+        const { x, y, flip } = oceanSwim(id, elapsed)
+        const facesLeft = id !== 'sea-turtle'
+        button.style.transform = `translate(${x * width}px, ${y * height}px) translate(-50%, -50%)`
+        button.style.setProperty('--swim-facing', flip === facesLeft ? '1' : '-1')
+      }
+    }
+
+    function tick(now: number) {
+      // Keep the path continuous when frames are suspended in a background tab.
+      if (previousFrame !== undefined) elapsed += Math.min(now - previousFrame, 50)
+      previousFrame = now
+      positionSwimmers()
+      request = requestAnimationFrame(tick)
+    }
+
+    function syncMotion() {
+      cancelAnimationFrame(request)
+      previousFrame = undefined
+      if (!preference.matches) request = requestAnimationFrame(tick)
+    }
+
+    positionSwimmers()
+    const observer = new ResizeObserver(() => {
+      width = container.clientWidth
+      height = container.clientHeight
+      positionSwimmers()
+    })
+    observer.observe(container)
+    syncMotion()
+    preference.addEventListener('change', syncMotion)
+    return () => {
+      observer.disconnect()
+      preference.removeEventListener('change', syncMotion)
+      cancelAnimationFrame(request)
+    }
+  }, [progress.collection])
 
   function startDrag(event: OceanPointer) {
     if (event.button !== 0 || gesture.current) return
@@ -880,7 +932,7 @@ function Ocean({ progress, place, back }: {
       <header className="ocean-header">
         <button type="button" className="button back" onClick={back}>もどる</button>
         <h1>マイオーシャン</h1>
-        <p>ドラッグで置き場所を変えられるよ</p>
+        <p>飾りはドラッグで置き場所を変えられるよ</p>
       </header>
       <div className="ocean-scene" ref={scene} {...{
         onClick: (event: MouseEvent) => {
@@ -894,15 +946,20 @@ function Ocean({ progress, place, back }: {
         )}
         {ITEMS.map((item, index) => {
           if (!progress.collection.includes(item.id)) return null
-          const moving = drag?.id === item.id
-          const { x, y } = moving ? drag.position : progress.ocean[item.id] ?? oceanSpots[index]
+          const swimmer = isOceanSwimmer(item.id) ? item.id : undefined
+          const moving = !swimmer && drag?.id === item.id
+          const position = swimmer ? undefined : moving ? drag.position : progress.ocean[item.id] ?? oceanSpots[index]
           return (
             <button
               key={item.id} type="button"
-              className={`ocean-item${moving ? ' ocean-item-dragging' : ''}`}
+              className={`ocean-item${swimmer ? ' ocean-swimmer' : ''}${moving ? ' ocean-item-dragging' : ''}`}
               aria-label={item.name} aria-pressed={selected?.id === item.id}
-              style={{ '--x': `${x * 100}%`, '--y': `${y * 100}%` }}
-              {...{
+              ref={swimmer ? button => {
+                if (button) swimmers.current.set(swimmer, button)
+                else swimmers.current.delete(swimmer)
+              } : undefined}
+              style={position && { '--x': `${position.x * 100}%`, '--y': `${position.y * 100}%` }}
+              {...(swimmer ? {} : {
                 onPointerDown: startDrag,
                 onPointerMove: (event: OceanPointer) => {
                   const position = dragPosition(event)
@@ -917,15 +974,17 @@ function Ocean({ progress, place, back }: {
                 },
                 onPointerCancel: cancelDrag,
                 onLostPointerCapture: cancelDrag,
+              })}
+              {...{
                 onClick: (event?: MouseEvent) => {
-                  if (event?.detail === 0) setSelected(item)
+                  if (swimmer || event?.detail === 0) setSelected(item)
                 },
               }}
             >
               <span className="ocean-item-art" style={{
                 animationDelay: `${-index * .73}s`,
                 animationDuration: `${4.8 + (index % 5) * .6}s`,
-                '--ocean-sway': oceanSwimmers.has(item.id) ? '4deg' : '0deg',
+                '--ocean-sway': swimmer ? '4deg' : '0deg',
               }}>
                 <ItemIcon itemId={item.id} owned size={72} />
               </span>

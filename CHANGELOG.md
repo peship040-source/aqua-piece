@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.0 — 2026-11-30
+
+- マイオーシャンの生き物が泳ぐように：集めた生き物のうち泳ぐ4種（トロピカルフィッシュ・ウミガメ・クラゲ・タツノオトシゴ）が、海のシーンの中を泳ぎ回るようになった。種類ごとに泳ぎ方の性格が違い（カメはゆっくり広く、クラゲは縦の漂い中心、タツノオトシゴは底寄りで小さく）、進む向きで体の向きも変わる。飾りアイテムのドラッグ配置は今までどおりで、セーブ形式も変更なし。端末の「動きを減らす」設定の場合は、今までどおり静かに揺れるだけになる
+
 ## v1.7.1 — 2026-11-23
 
 - Board pieces are the original glossy sprite art again (owner preference over the v1.6 vector redraw): plump shapes with bubbles inside, a distinct silhouette per color, loaded as textures with a simple generated fallback if a sprite ever fails to load

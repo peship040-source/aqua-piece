@@ -2,6 +2,8 @@
 declare module 'react' {
   export function useState<T>(initial: T | (() => T)): [T, (value: T | ((previous: T) => T)) => void]
   export function useEffect(effect: () => void | (() => void), dependencies: readonly unknown[]): void
+  export function useLayoutEffect(effect: () => void | (() => void), dependencies: readonly unknown[]): void
+  export function useRef<T>(initial: T): { current: T }
   export function useRef<T>(initial: T | null): { current: T | null }
 }
 
@@ -64,6 +66,7 @@ declare module 'react/jsx-runtime' {
       button: Attributes & {
         type: 'button'
         onClick: () => void
+        ref?: (element: HTMLButtonElement | null) => void
         disabled?: boolean
       }
     }
