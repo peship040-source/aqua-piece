@@ -842,6 +842,18 @@ function Ocean({ progress, place, back }: {
   }>(null)
   const [drag, setDrag] = useState<{ id: string; position: OceanPosition } | null>(null)
   const [selected, setSelected] = useState<ItemDef | null>(null)
+  const snow = useMemo(() => Array.from({ length: 25 }, (_, index) => {
+    const duration = 36 + (index * 11) % 23
+    const phase = ((index * 7) % 25 + .5) / 25
+    return {
+      left: `${3 + (index * 37) % 95}%`,
+      animationDuration: `${duration}s`,
+      animationDelay: `${-duration * phase}s`,
+      '--snow-size': `${1 + ((index * 5) % 7) * .25}px`,
+      '--snow-opacity': .18 + ((index * 3) % 8) * .04,
+      '--snow-drift': `${(index % 2 ? -1 : 1) * (8 + (index * 13) % 21)}px`,
+    }
+  }), [])
 
   useLayoutEffect(() => {
     const container = scene.current
@@ -939,8 +951,16 @@ function Ocean({ progress, place, back }: {
           if (event.target instanceof Element && !event.target.closest('.ocean-item')) setSelected(null)
         },
       }}>
+        <div className="ocean-rays" aria-hidden="true">
+          <span className="ocean-ray" style={{ left: '7%', width: '25%', height: '73%', '--ray-angle': '-19deg', animationDuration: '24s', animationDelay: '-7s' }} />
+          <span className="ocean-ray" style={{ left: '31%', width: '16%', height: '59%', '--ray-angle': '-14deg', animationDuration: '29s', animationDelay: '-19s' }} />
+          <span className="ocean-ray" style={{ left: '58%', width: '21%', height: '67%', '--ray-angle': '-9deg', animationDuration: '34s', animationDelay: '-26s' }} />
+        </div>
         <div className="ocean-sand" aria-hidden="true"><BoardDecorations depth="shallow" /></div>
         <SeaAmbience showSilhouettes={false} />
+        <div className="ocean-snow" aria-hidden="true">
+          {snow.map((style, index) => <span className="ocean-snow-particle" key={index} style={style} />)}
+        </div>
         {progress.collection.length === 0 && (
           <p className="ocean-empty card">ステージをクリアして集めたアイテムを、ここに飾れるよ。</p>
         )}
