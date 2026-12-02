@@ -599,7 +599,10 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   cursor: pointer;
   touch-action: manipulation;
 }
-.ocean-swimmer .item-icon { transform: scaleX(var(--swim-facing, 1)); }
+.ocean-swimmer .item-icon {
+  transform: scaleX(var(--swim-facing, 1)) scale(var(--swim-scale, 1));
+  filter: var(--swim-glow, none);
+}
 .ocean-item.ocean-item-dragging {
   z-index: 3;
   transform: translate(-50%, -50%) scale(1.12);

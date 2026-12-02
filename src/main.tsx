@@ -5,7 +5,7 @@ import { ItemIcon } from './components/ItemIcon'
 import { adjacent, playWithSteps, seededRng, stageFor, status, type Game } from './game/engine'
 import { ITEMS, itemForStage, type ItemDef } from './game/items'
 import { ENDLESS_DEF, earnedStars, STAGES, stageDef, type StageDef } from './game/stages'
-import { isOceanSwimmer, oceanSwim, type OceanSwimmer } from './oceanSwim'
+import { isOceanSwimmer, oceanSwimPose, oceanTapDuration, startOceanTurtleTurn, type OceanSwimmer } from './oceanSwim'
 import { loadSave, recordClear, storeSave, type CurrentGame, type OceanPosition, type Progress, type Save } from './save'
 import { Board } from './pixi/Board'
 import { gems } from './pixi/textures'
@@ -837,6 +837,11 @@ function Ocean({ progress, place, back }: {
 }) {
   const scene = useRef<HTMLDivElement>(null)
   const swimmers = useRef(new Map<OceanSwimmer, HTMLButtonElement>())
+  const swimClock = useRef({
+    elapsed: 0,
+    taps: new Map<OceanSwimmer, number>(),
+    turtleTurn: undefined as ReturnType<typeof startOceanTurtleTurn> | undefined,
+  })
   const gesture = useRef<{
     pointerId: number; startX: number; startY: number; offsetX: number; offsetY: number; moved: boolean
   }>(null)
@@ -863,22 +868,40 @@ function Ocean({ progress, place, back }: {
     const preference = window.matchMedia(motionPreference)
     let width = container.clientWidth
     let height = container.clientHeight
-    let elapsed = 0
+    const clock = swimClock.current
+    clock.elapsed = 0
+    clock.taps.clear()
+    clock.turtleTurn = undefined
     let previousFrame: number | undefined
     let request = 0
 
     function positionSwimmers() {
       for (const [id, button] of buttons) {
-        const { x, y, flip } = oceanSwim(id, elapsed)
-        const facesLeft = id !== 'sea-turtle'
+        const startedAt = clock.taps.get(id)
+        const sinceTap = startedAt === undefined ? Infinity : clock.elapsed - startedAt
+        const reacting = sinceTap < oceanTapDuration[id]
+        if (!reacting && startedAt !== undefined) clock.taps.delete(id)
+        const { x, y, facing, scale, brightness } = oceanSwimPose(id, clock.elapsed, sinceTap, clock.turtleTurn)
+        const artworkDirection = id === 'sea-turtle' ? 1 : -1
+        // Keep a paused turtle visible even if reduced motion is enabled mid-turn.
+        const visibleFacing = preference.matches ? Math.sign(facing) || 1 : facing
         button.style.transform = `translate(${x * width}px, ${y * height}px) translate(-50%, -50%)`
-        button.style.setProperty('--swim-facing', flip === facesLeft ? '1' : '-1')
+        button.style.setProperty('--swim-facing', String(visibleFacing * artworkDirection))
+        if (id === 'jellyfish') {
+          if (reacting) {
+            button.style.setProperty('--swim-scale', String(scale))
+            button.style.setProperty('--swim-glow', 'brightness(' + brightness + ')')
+          } else if (button.style.getPropertyValue('--swim-scale')) {
+            button.style.removeProperty('--swim-scale')
+            button.style.removeProperty('--swim-glow')
+          }
+        }
       }
     }
 
     function tick(now: number) {
       // Keep the path continuous when frames are suspended in a background tab.
-      if (previousFrame !== undefined) elapsed += Math.min(now - previousFrame, 50)
+      if (previousFrame !== undefined) clock.elapsed += Math.min(now - previousFrame, 50)
       previousFrame = now
       positionSwimmers()
       request = requestAnimationFrame(tick)
@@ -887,7 +910,12 @@ function Ocean({ progress, place, back }: {
     function syncMotion() {
       cancelAnimationFrame(request)
       previousFrame = undefined
-      if (!preference.matches) request = requestAnimationFrame(tick)
+      if (preference.matches) {
+        clock.taps.clear()
+        positionSwimmers()
+      } else {
+        request = requestAnimationFrame(tick)
+      }
     }
 
     positionSwimmers()
@@ -998,6 +1026,14 @@ function Ocean({ progress, place, back }: {
               {...{
                 onClick: (event?: MouseEvent) => {
                   if (swimmer || event?.detail === 0) setSelected(item)
+                  if (swimmer && !window.matchMedia(motionPreference).matches) {
+                    const clock = swimClock.current
+                    if (swimmer === 'sea-turtle') {
+                      clock.turtleTurn = startOceanTurtleTurn(clock.elapsed, clock.turtleTurn)
+                    } else if (!clock.taps.has(swimmer)) {
+                      clock.taps.set(swimmer, clock.elapsed)
+                    }
+                  }
                 },
               }}
             >
