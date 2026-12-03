@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { seededRng, stage, stageFor } from './engine'
 import { ENDLESS_DEF, STAGES } from './stages'
-import { decodeSave, loadSave, recordClear, SAVE_KEY, storeSave, type Save } from '../save'
+import { decodeSave, loadSave, migrateSave, recordClear, SAVE_BACKUP_KEY, SAVE_KEY, storeSave, type Save } from '../save'
 
 const game = { ...stage(seededRng(14)), moves: 20, score: 350 }
 const { stageId, collected, ...legacyGame } = game
@@ -160,4 +160,127 @@ it('validates the endless best in v5 saves', () => {
 it('rejects an endless run in the current slot', () => {
   const current = { seed: 14, game: stageFor(ENDLESS_DEF, seededRng(14)) }
   expect(decodeSave(JSON.stringify({ ...snapshot, current }))).toBeNull()
+})
+
+it('reapplying the migration to its result leaves progress and placements intact', () => {
+  const old = {
+    version: 4,
+    progress: {
+      unlocked: 2, stars: { 1: 2 }, best: { 1: 1650 }, collection: ['seaglass-green'], endlessBest: 2450,
+      ocean: { 'seaglass-green': { x: .24, y: .9 } },
+    },
+    current: snapshot.current,
+  }
+  const migrated = migrateSave(old)
+  expect(old.version).toBe(4)
+  expect(migrated).toEqual({ ...old, version: 5 })
+  expect(migrateSave(migrated)).toEqual(migrated)
+})
+
+it.each(['{unfinished', '', 'null', '{"version":6}'])('keeps unreadable save %j through load and subsequent writes', raw => {
+  const storage = new Map([[SAVE_KEY, raw]])
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  })
+  try {
+    expect(loadSave()).toEqual({
+      version: 5, progress: { unlocked: 1, stars: {}, best: {}, collection: [], endlessBest: 0, ocean: {} }, current: null,
+    })
+    storeSave(snapshot)
+    expect(storage.get(SAVE_KEY)).toBe(raw)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('backs up the verbatim legacy save before the first write of current data', () => {
+  const raw = '  ' + JSON.stringify(legacy) + '\n'
+  const storage = new Map([[SAVE_KEY, raw]])
+  const writes: [string, string][] = []
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      writes.push([key, value])
+      storage.set(key, value)
+    },
+  })
+  try {
+    expect(loadSave()).toEqual(snapshot)
+    expect(storage.get('aqua-piece-v1-backup')).toBe(raw)
+    storeSave(snapshot)
+    expect(writes).toEqual([
+      ['aqua-piece-v1-backup', raw],
+      [SAVE_KEY, JSON.stringify(snapshot)],
+    ])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('loads the migrated save and preserves the legacy data when the backup write fails', () => {
+  const raw = JSON.stringify(legacy)
+  const storage = new Map([[SAVE_KEY, raw]])
+  let backupWriteFails = true
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (key === SAVE_BACKUP_KEY && backupWriteFails) throw new Error('Storage quota')
+      storage.set(key, value)
+    },
+  })
+  try {
+    const loaded = loadSave()
+    expect(loaded).toEqual(snapshot)
+    expect(storage.get(SAVE_KEY)).toBe(raw)
+
+    backupWriteFails = false
+    storeSave(loaded)
+    expect(storage.get(SAVE_KEY)).toBe(raw)
+    expect(storage.has(SAVE_BACKUP_KEY)).toBe(false)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('loads and stores a valid v5 save unchanged without writing a backup', () => {
+  const raw = JSON.stringify(snapshot)
+  const storage = new Map([[SAVE_KEY, raw]])
+  const writes: [string, string][] = []
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      writes.push([key, value])
+      storage.set(key, value)
+    },
+  })
+  try {
+    const loaded = loadSave()
+    expect(loaded).toEqual(snapshot)
+    storeSave(loaded)
+    expect(writes).toEqual([[SAVE_KEY, raw]])
+    expect(storage.get(SAVE_KEY)).toBe(raw)
+    expect(storage.has(SAVE_BACKUP_KEY)).toBe(false)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps an existing recovery copy when the active legacy save fails validation', () => {
+  const backupKey = 'aqua-piece-v1-backup'
+  const raw = '{"version":4}'
+  const previousBackup = JSON.stringify(legacy)
+  const storage = new Map([[SAVE_KEY, raw], [backupKey, previousBackup]])
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  })
+  try {
+    loadSave()
+    storeSave(snapshot)
+    expect(storage.get(SAVE_KEY)).toBe(raw)
+    expect(storage.get(backupKey)).toBe(previousBackup)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

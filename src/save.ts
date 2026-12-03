@@ -3,6 +3,9 @@ import { ITEMS, itemForStage } from './game/items'
 import { ENDLESS_DEF, earnedStars, STAGES, stageDef, type StageDef } from './game/stages'
 
 export const SAVE_KEY = 'aqua-piece-v1'
+export const SAVE_BACKUP_KEY = 'aqua-piece-v1-backup'
+const SAVE_VERSION = 5
+const saveWritesBlocked = new WeakSet<Storage>()
 export type OceanPosition = { x: number; y: number }
 export type Progress = { unlocked: number; stars: Record<number, number>; best: Record<number, number>; collection: string[]; endlessBest: number; ocean: Record<string, OceanPosition> }
 export type CurrentGame = { seed: number; game: Game }
@@ -11,6 +14,7 @@ type Version4Save = { version: 4; progress: Omit<Progress, 'ocean'>; current: Cu
 type Version3Save = { version: 3; progress: Omit<Progress, 'endlessBest' | 'ocean'>; current: CurrentGame | null }
 type Version2Save = { version: 2; progress: Omit<Progress, 'collection' | 'endlessBest' | 'ocean'>; current: CurrentGame | null }
 type LegacySave = { version: 1; seed: number; best: number; game: Omit<Game, 'collected' | 'stageId'> }
+type VersionedSave = LegacySave | Version2Save | Version3Save | Version4Save | Save
 
 const freshSave = (): Save => ({ version: 5, progress: { unlocked: 1, stars: {}, best: {}, collection: [], endlessBest: 0, ocean: {} }, current: null })
 
@@ -57,42 +61,92 @@ function validCurrent(current: CurrentGame | null): boolean {
   return !!def && validGame(current.game, def) && status(current.game, def) === 'playing'
 }
 
-function migrateV1({ seed, best, game }: Partial<LegacySave>): Version2Save | null {
-  if (!integer(seed, 0xffffffff) || !integer(best) || !game) return null
+function stageOneGame(game: LegacySave['game']): Game {
+  return { ...game, stageId: STAGES[0].id, collected: Array<number>(COLORS).fill(0) }
+}
+
+function migrateV1({ seed, best, game, ...fields }: LegacySave): Version2Save {
   const def = STAGES[0]
-  const migrated = { ...game, stageId: def.id, collected: Array<number>(COLORS).fill(0) }
-  if (!validGame(migrated, def)) return null
+  const migrated = stageOneGame(game)
   return {
+    ...fields,
     version: 2,
     progress: { unlocked: 1, stars: {}, best: { 1: best } },
     current: status(migrated, def) === 'playing' ? { seed, game: migrated } : null,
   }
 }
 
-export function decodeSave(raw: string | null): Save | null {
-  if (!raw) return null
+function parseSave(raw: string | null): unknown {
+  if (raw === null) return null
   try {
-    const parsed = JSON.parse(raw) as Save | Version4Save | Version3Save | Version2Save | LegacySave | null
-    const save = parsed?.version === 1 ? migrateV1(parsed) : parsed
-    if ((save?.version !== 2 && save?.version !== 3 && save?.version !== 4 && save?.version !== 5) || !save.progress) return null
-    const { unlocked, stars, best } = save.progress
-    if (!integer(unlocked, STAGES.length) || unlocked < 1 || !isStageMap(stars, 3) ||
-      !isStageMap(best) || !validCurrent(save.current)) return null
-    const collection = save.version === 2
-      ? ITEMS.filter(item => (stars[item.stageId] ?? 0) > 0).map(item => item.id)
-      : save.progress.collection
-    const endlessBest = save.version === 4 || save.version === 5 ? save.progress.endlessBest : 0
-    const ocean = save.version === 5 ? save.progress.ocean : {}
-    if (!validCollection(collection) || !integer(endlessBest) || !validOcean(ocean)) return null
-    return { version: 5, progress: { unlocked, stars, best, collection, endlessBest, ocean }, current: save.current }
+    return JSON.parse(raw)
   } catch {
     return null
   }
 }
 
+function isVersionedSave(value: unknown): value is VersionedSave {
+  if (!value || typeof value !== 'object' || !('version' in value)) return false
+  return integer(value.version, SAVE_VERSION) && value.version >= 1
+}
+
+function validVersionedSave(save: VersionedSave): boolean {
+  if (save.version === 1) {
+    return integer(save.seed, 0xffffffff) && integer(save.best) && !!save.game &&
+      validGame(stageOneGame(save.game), STAGES[0])
+  }
+
+  const { progress } = save
+  if (!progress || typeof progress !== 'object') return false
+  const { unlocked, stars, best, collection, endlessBest, ocean } = progress as Partial<Progress>
+  return integer(unlocked, STAGES.length) && unlocked >= 1 && isStageMap(stars, 3) &&
+    isStageMap(best) && validCurrent(save.current) &&
+    ((save.version < 3 && !('collection' in progress)) || validCollection(collection)) &&
+    ((save.version < 4 && !('endlessBest' in progress)) || integer(endlessBest)) &&
+    ((save.version < 5 && !('ocean' in progress)) || validOcean(ocean))
+}
+
+export function migrateSave(raw: unknown): Save | null {
+  if (!isVersionedSave(raw)) return null
+  try {
+    if (!validVersionedSave(raw)) return null
+    let save = raw.version === 1 ? migrateV1(raw) : raw
+    if (save.version === 2) {
+      const collection = ITEMS.filter(item => (save.progress.stars[item.stageId] ?? 0) > 0).map(item => item.id)
+      save = { ...save, version: 3, progress: { collection, ...save.progress } }
+    }
+    if (save.version === 3) save = { ...save, version: 4, progress: { endlessBest: 0, ...save.progress } }
+    if (save.version === 4) save = { ...save, version: 5, progress: { ocean: {}, ...save.progress } }
+    return save
+  } catch {
+    return null
+  }
+}
+
+export function decodeSave(raw: string | null): Save | null {
+  return migrateSave(parseSave(raw))
+}
+
+function migrateStoredSave(storage: Storage, raw: string, allowUnbackedMigration = false): Save | null {
+  const save = parseSave(raw)
+  if (!saveWritesBlocked.has(storage) && isVersionedSave(save) && save.version < SAVE_VERSION && storage.getItem(SAVE_BACKUP_KEY) !== raw) {
+    if (!validVersionedSave(save)) return null
+    try {
+      storage.setItem(SAVE_BACKUP_KEY, raw)
+    } catch {
+      if (!allowUnbackedMigration) return null
+      // Keep the legacy data recoverable while the session uses the migrated save.
+      saveWritesBlocked.add(storage)
+    }
+  }
+  return migrateSave(save)
+}
+
 export function loadSave(): Save {
   try {
-    return decodeSave(localStorage.getItem(SAVE_KEY)) ?? freshSave()
+    const storage = localStorage
+    const raw = storage.getItem(SAVE_KEY)
+    return (raw === null ? null : migrateStoredSave(storage, raw, true)) ?? freshSave()
   } catch {
     return freshSave()
   }
@@ -112,7 +166,12 @@ export function recordClear(progress: Progress, def: StageDef, game: Game): Prog
 
 export function storeSave(save: Save) {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(save))
+    const storage = localStorage
+    if (saveWritesBlocked.has(storage)) return
+    const raw = storage.getItem(SAVE_KEY)
+    // A fallback session may play in memory while the original stays recoverable.
+    if (raw !== null && !migrateStoredSave(storage, raw)) return
+    storage.setItem(SAVE_KEY, JSON.stringify(save))
   } catch {
     // The game stays playable if browser storage is unavailable.
   }

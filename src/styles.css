@@ -481,10 +481,21 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   width: min(100%, 640px);
 }
 .ocean-header {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 4px 8px;
+}
+.ocean-header::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -6px -8px;
+  border-radius: var(--control-radius);
+  background: #103e50ed;
+  pointer-events: none;
 }
 .ocean-header h1 {
   margin: 0;
@@ -506,8 +517,8 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   border: 1px solid var(--glass-edge);
   border-radius: var(--panel-radius);
   background:
-    radial-gradient(ellipse at 24% 0%, #a8fff763, transparent 54%),
-    linear-gradient(180deg, #228791, #126076 42%, #123d58);
+    radial-gradient(ellipse at 24% 0%, var(--ocean-glow, #a8fff763), transparent 54%),
+    linear-gradient(180deg, var(--ocean-surface, #228791), var(--ocean-water, #126076) 42%, var(--ocean-deep, #123d58));
   box-shadow: inset 0 1px #e9fffe4d, var(--shadow);
 }
 .ocean-scene .sea-ambience { position: absolute; }
@@ -518,12 +529,13 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   pointer-events: none;
 }
 .ocean-scene .ocean-ray {
+  --ray-angle: calc(var(--ocean-ray-angle, -14deg) + var(--ray-offset));
   position: absolute;
   top: -8px;
   background: radial-gradient(ellipse 50% 100% at 50% 0%, #d8fff5, #c5fff059 48%, transparent 100%);
   transform-origin: top center;
   transform: rotate(var(--ray-angle));
-  opacity: .1;
+  opacity: calc(.1 * var(--ocean-ray-strength, 1));
 }
 .ocean-scene > .ocean-snow { display: none; }
 .ocean-scene .ocean-snow-particle {
@@ -549,12 +561,12 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   }
 }
 @keyframes ocean-ray-breathe {
-  0%, 100% { transform: rotate(calc(var(--ray-angle) - 2deg)); opacity: .16; }
-  50% { transform: rotate(calc(var(--ray-angle) + 2deg)); opacity: .32; }
+  0%, 100% { transform: rotate(calc(var(--ray-angle) - 2deg)); opacity: calc(.16 * var(--ocean-ray-strength, 1)); }
+  50% { transform: rotate(calc(var(--ray-angle) + 2deg)); opacity: calc(.32 * var(--ocean-ray-strength, 1)); }
 }
 @keyframes ocean-snow-drift {
   0% { transform: translate(0, 0); opacity: 0; }
-  8%, 92% { opacity: var(--snow-opacity); }
+  8%, 92% { opacity: calc(var(--snow-opacity) * var(--ocean-snow-visibility, 1)); }
   25% { transform: translate(var(--snow-drift), 25%); }
   75% { transform: translate(calc(var(--snow-drift) * -.5), 75%); }
   100% { transform: translate(0, calc(100% + 3px)); opacity: 0; }
@@ -570,11 +582,21 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
     radial-gradient(ellipse at 72% 32%, #584e5540 0 1px, transparent 2px) 0 0 / 29px 31px,
     linear-gradient(165deg, #d7bf8b, #a7997a 48%, #6f7580);
   box-shadow: inset 0 2px #ffffcf50;
+  filter: brightness(var(--ocean-brightness, 1));
   pointer-events: none;
 }
 .ocean-sand .board-prop { top: auto; width: clamp(54px, 16vw, 96px); opacity: .85; }
 .ocean-sand .board-prop-left { left: 8%; bottom: 25%; }
 .ocean-sand .board-prop-right { right: 8%; bottom: 39%; }
+.ocean-seaweed {
+  position: absolute;
+  inset: auto 0 3%;
+  width: 100%;
+  height: auto;
+  fill: #061b2a;
+  opacity: .58;
+  pointer-events: none;
+}
 .ocean-item {
   position: absolute;
   z-index: 1;
@@ -631,7 +653,8 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   padding: 5px 12px;
   border: 1px solid var(--glass-edge);
   border-radius: 999px;
-  background: #103e50ed;
+  background: #103e50;
+  color: #eefdf9;
   box-shadow: var(--shadow);
   font-size: .8rem;
   font-weight: 750;
@@ -644,6 +667,8 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   max-width: calc(100% - 32px);
   margin: auto;
   padding: 14px 18px;
+  background: #103e50;
+  color: #eefdf9;
   text-align: center;
   line-height: 1.6;
 }

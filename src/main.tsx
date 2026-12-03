@@ -5,6 +5,7 @@ import { ItemIcon } from './components/ItemIcon'
 import { adjacent, playWithSteps, seededRng, stageFor, status, type Game } from './game/engine'
 import { ITEMS, itemForStage, type ItemDef } from './game/items'
 import { ENDLESS_DEF, earnedStars, STAGES, stageDef, type StageDef } from './game/stages'
+import { oceanEnvironmentAt } from './oceanEnvironment'
 import { isOceanSwimmer, oceanSwimPose, oceanTapDuration, startOceanTurtleTurn, type OceanSwimmer } from './oceanSwim'
 import { loadSave, recordClear, storeSave, type CurrentGame, type OceanPosition, type Progress, type Save } from './save'
 import { Board } from './pixi/Board'
@@ -847,6 +848,45 @@ function Ocean({ progress, place, back }: {
   }>(null)
   const [drag, setDrag] = useState<{ id: string; position: OceanPosition } | null>(null)
   const [selected, setSelected] = useState<ItemDef | null>(null)
+  useLayoutEffect(() => {
+    const container = scene.current
+    if (!container) return
+    const { style } = container
+    const preference = window.matchMedia(motionPreference)
+    let timer = 0
+    let previous: ReturnType<typeof oceanEnvironmentAt> | undefined
+
+    function syncEnvironment() {
+      window.clearTimeout(timer)
+      if (document.hidden) return
+      const now = new Date()
+      const interval = preference.matches ? 60_000 : 1_000
+      if (preference.matches) now.setSeconds(0, 0)
+      const environment = oceanEnvironmentAt(now)
+      if (environment !== previous) {
+        const { surface, water, deep, glow, rayStrength, rayAngle, snowVisibility, brightness } = environment
+        style.setProperty('--ocean-surface', `rgb(${surface.join(' ')})`)
+        style.setProperty('--ocean-water', `rgb(${water.join(' ')})`)
+        style.setProperty('--ocean-deep', `rgb(${deep.join(' ')})`)
+        style.setProperty('--ocean-glow', `rgb(${glow.join(' ')} / ${.39 * brightness})`)
+        style.setProperty('--ocean-ray-strength', String(rayStrength))
+        style.setProperty('--ocean-ray-angle', `${rayAngle}deg`)
+        style.setProperty('--ocean-snow-visibility', String(snowVisibility))
+        style.setProperty('--ocean-brightness', String(brightness))
+        previous = environment
+      }
+      timer = window.setTimeout(syncEnvironment, interval - Date.now() % interval)
+    }
+
+    syncEnvironment()
+    document.addEventListener('visibilitychange', syncEnvironment)
+    preference.addEventListener('change', syncEnvironment)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', syncEnvironment)
+      preference.removeEventListener('change', syncEnvironment)
+    }
+  }, [])
   const snow = useMemo(() => Array.from({ length: 25 }, (_, index) => {
     const duration = 36 + (index * 11) % 23
     const phase = ((index * 7) % 25 + .5) / 25
@@ -980,11 +1020,18 @@ function Ocean({ progress, place, back }: {
         },
       }}>
         <div className="ocean-rays" aria-hidden="true">
-          <span className="ocean-ray" style={{ left: '7%', width: '25%', height: '73%', '--ray-angle': '-19deg', animationDuration: '24s', animationDelay: '-7s' }} />
-          <span className="ocean-ray" style={{ left: '31%', width: '16%', height: '59%', '--ray-angle': '-14deg', animationDuration: '29s', animationDelay: '-19s' }} />
-          <span className="ocean-ray" style={{ left: '58%', width: '21%', height: '67%', '--ray-angle': '-9deg', animationDuration: '34s', animationDelay: '-26s' }} />
+          <span className="ocean-ray" style={{ left: '7%', width: '25%', height: '73%', '--ray-offset': '-5deg', animationDuration: '24s', animationDelay: '-7s' }} />
+          <span className="ocean-ray" style={{ left: '31%', width: '16%', height: '59%', '--ray-offset': '0deg', animationDuration: '29s', animationDelay: '-19s' }} />
+          <span className="ocean-ray" style={{ left: '58%', width: '21%', height: '67%', '--ray-offset': '5deg', animationDuration: '34s', animationDelay: '-26s' }} />
         </div>
         <div className="ocean-sand" aria-hidden="true"><BoardDecorations depth="shallow" /></div>
+        <svg className="ocean-seaweed" viewBox="0 0 640 144" width={640} height={144}
+          aria-hidden="true" {...{ preserveAspectRatio: 'xMidYMax slice', focusable: 'false' }}>
+          <path d="M27 125C30 95 13 79 14 46C26 70 41 78 37 112C53 84 39 63 48 15C52 50 68 61 51 103C68 89 73 71 88 61C78 91 69 109 48 126Z" />
+          <path d="M89 109C94 93 88 77 94 61C98 77 105 86 99 103C114 90 113 80 128 72C121 92 111 104 101 110Z" />
+          <path d="M491 119C490 100 479 88 479 66C490 79 500 89 501 106C506 86 518 81 518 59C529 83 513 102 507 119Z" />
+          <path d="M572 128C552 105 567 85 544 62C571 72 576 93 578 112C587 80 566 58 588 23C580 59 605 79 588 112C604 102 614 83 622 75C622 100 603 121 589 131Z" />
+        </svg>
         <SeaAmbience showSilhouettes={false} />
         <div className="ocean-snow" aria-hidden="true">
           {snow.map((style, index) => <span className="ocean-snow-particle" key={index} style={style} />)}
