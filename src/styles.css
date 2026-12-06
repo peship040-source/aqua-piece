@@ -509,6 +509,16 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   color: var(--label);
   font-size: .85rem;
 }
+.ocean-feed {
+  grid-column: 1 / -1;
+  justify-self: center;
+  min-height: 44px;
+  margin-top: 4px;
+}
+.ocean-feed:disabled {
+  opacity: .72;
+  cursor: default;
+}
 .ocean-scene {
   --item-inset: 46px;
   position: relative;
@@ -597,6 +607,33 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   opacity: .58;
   pointer-events: none;
 }
+.ocean-food {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+}
+.ocean-food i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffdfad;
+  box-shadow: 0 1px 3px #103e50;
+}
+.ocean-food i:first-child {
+  width: 4px;
+  height: 4px;
+  margin-top: 7px;
+}
+.ocean-food i:last-child {
+  width: 3px;
+  height: 3px;
+  margin-bottom: 4px;
+}
 .ocean-item {
   position: absolute;
   z-index: 1;
@@ -659,6 +696,7 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   font-size: .8rem;
   font-weight: 750;
 }
+.ocean-chip + .ocean-chip { margin-inline-start: 6px; }
 .ocean-empty {
   position: absolute;
   inset: 0;

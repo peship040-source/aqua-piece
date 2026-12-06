@@ -6,7 +6,8 @@ import { adjacent, playWithSteps, seededRng, stageFor, status, type Game } from 
 import { ITEMS, itemForStage, type ItemDef } from './game/items'
 import { ENDLESS_DEF, earnedStars, STAGES, stageDef, type StageDef } from './game/stages'
 import { oceanEnvironmentAt } from './oceanEnvironment'
-import { isOceanSwimmer, oceanSwimPose, oceanTapDuration, startOceanTurtleTurn, type OceanSwimmer } from './oceanSwim'
+import { oceanFeedingDuration, oceanFoodAt, oceanReducedFeedingDuration, oceanSwimmerPose } from './oceanFeeding'
+import { isOceanSwimmer, oceanTapDuration, startOceanTurtleTurn, type OceanSwimmer } from './oceanSwim'
 import { loadSave, recordClear, storeSave, type CurrentGame, type OceanPosition, type Progress, type Save } from './save'
 import { Board } from './pixi/Board'
 import { gems } from './pixi/textures'
@@ -837,6 +838,8 @@ function Ocean({ progress, place, back }: {
   progress: Progress; place: (id: string, position: OceanPosition) => void; back: () => void
 }) {
   const scene = useRef<HTMLDivElement>(null)
+  const food = useRef<HTMLDivElement>(null)
+  const startFeeding = useRef<() => void>(null)
   const swimmers = useRef(new Map<OceanSwimmer, HTMLButtonElement>())
   const swimClock = useRef({
     elapsed: 0,
@@ -848,6 +851,7 @@ function Ocean({ progress, place, back }: {
   }>(null)
   const [drag, setDrag] = useState<{ id: string; position: OceanPosition } | null>(null)
   const [selected, setSelected] = useState<ItemDef | null>(null)
+  const [feedingMode, setFeedingMode] = useState<'moving' | 'still' | null>(null)
   useLayoutEffect(() => {
     const container = scene.current
     if (!container) return
@@ -902,9 +906,11 @@ function Ocean({ progress, place, back }: {
 
   useLayoutEffect(() => {
     const container = scene.current
+    const pellets = food.current
     const buttons = swimmers.current
-    if (!container || !buttons.size) return
+    if (!container || !pellets) return
 
+    const foodStyle = pellets.style
     const preference = window.matchMedia(motionPreference)
     let width = container.clientWidth
     let height = container.clientHeight
@@ -912,16 +918,39 @@ function Ocean({ progress, place, back }: {
     clock.elapsed = 0
     clock.taps.clear()
     clock.turtleTurn = undefined
+    setFeedingMode(null)
+    let feeding: { startedAt: number; reducedMotion: boolean } | undefined
+    let feedingTimer = 0
     let previousFrame: number | undefined
     let request = 0
 
-    function positionSwimmers() {
+    function paintFood(elapsedMs: number, reducedMotion: boolean) {
+      const position = oceanFoodAt(elapsedMs, reducedMotion)
+      foodStyle.opacity = String(position?.opacity ?? 0)
+      if (!position) return
+      foodStyle.left = `${position.x * 100}%`
+      foodStyle.top = `${position.y * 100}%`
+    }
+
+    function finishFeeding() {
+      window.clearTimeout(feedingTimer)
+      feeding = undefined
+      foodStyle.opacity = '0'
+      setFeedingMode(null)
+    }
+
+    function feedingElapsed(now: number) {
+      if (!feeding || feeding.reducedMotion || preference.matches) return Infinity
+      return Math.max(0, now - feeding.startedAt)
+    }
+
+    function positionSwimmers(elapsed = Infinity) {
       for (const [id, button] of buttons) {
         const startedAt = clock.taps.get(id)
         const sinceTap = startedAt === undefined ? Infinity : clock.elapsed - startedAt
         const reacting = sinceTap < oceanTapDuration[id]
         if (!reacting && startedAt !== undefined) clock.taps.delete(id)
-        const { x, y, facing, scale, brightness } = oceanSwimPose(id, clock.elapsed, sinceTap, clock.turtleTurn)
+        const { x, y, facing, scale, brightness } = oceanSwimmerPose(id, clock.elapsed, elapsed, sinceTap, clock.turtleTurn)
         const artworkDirection = id === 'sea-turtle' ? 1 : -1
         // Keep a paused turtle visible even if reduced motion is enabled mid-turn.
         const visibleFacing = preference.matches ? Math.sign(facing) || 1 : facing
@@ -940,34 +969,58 @@ function Ocean({ progress, place, back }: {
     }
 
     function tick(now: number) {
+      request = 0
       // Keep the path continuous when frames are suspended in a background tab.
       if (previousFrame !== undefined) clock.elapsed += Math.min(now - previousFrame, 50)
       previousFrame = now
-      positionSwimmers()
-      request = requestAnimationFrame(tick)
+      const elapsed = feedingElapsed(now)
+      if (Number.isFinite(elapsed)) paintFood(elapsed, false)
+      positionSwimmers(elapsed)
+      queueFrame()
     }
 
-    function syncMotion() {
-      cancelAnimationFrame(request)
-      previousFrame = undefined
-      if (preference.matches) {
-        clock.taps.clear()
-        positionSwimmers()
-      } else {
+    function queueFrame() {
+      if (!request && !preference.matches && (buttons.size || (feeding && !feeding.reducedMotion))) {
         request = requestAnimationFrame(tick)
       }
     }
 
+    function syncMotion() {
+      cancelAnimationFrame(request)
+      request = 0
+      previousFrame = undefined
+      if (preference.matches) {
+        if (feeding && !feeding.reducedMotion) finishFeeding()
+        clock.taps.clear()
+        positionSwimmers()
+      } else {
+        queueFrame()
+      }
+    }
+
+    startFeeding.current = () => {
+      if (feeding) return
+      const reducedMotion = preference.matches
+      feeding = { startedAt: performance.now(), reducedMotion }
+      setFeedingMode(reducedMotion ? 'still' : 'moving')
+      paintFood(0, reducedMotion)
+      const duration = reducedMotion ? oceanReducedFeedingDuration : oceanFeedingDuration
+      feedingTimer = window.setTimeout(finishFeeding, duration)
+      queueFrame()
+    }
     positionSwimmers()
     const observer = new ResizeObserver(() => {
       width = container.clientWidth
       height = container.clientHeight
-      positionSwimmers()
+      positionSwimmers(feedingElapsed(performance.now()))
     })
     observer.observe(container)
     syncMotion()
     preference.addEventListener('change', syncMotion)
     return () => {
+      startFeeding.current = null
+      window.clearTimeout(feedingTimer)
+      foodStyle.opacity = '0'
       observer.disconnect()
       preference.removeEventListener('change', syncMotion)
       cancelAnimationFrame(request)
@@ -1013,6 +1066,8 @@ function Ocean({ progress, place, back }: {
         <button type="button" className="button back" onClick={back}>もどる</button>
         <h1>マイオーシャン</h1>
         <p>飾りはドラッグで置き場所を変えられるよ</p>
+        <button type="button" className="button ocean-feed" disabled={feedingMode !== null}
+          onClick={() => startFeeding.current?.()}>えさをあげる</button>
       </header>
       <div className="ocean-scene" ref={scene} {...{
         onClick: (event: MouseEvent) => {
@@ -1036,6 +1091,7 @@ function Ocean({ progress, place, back }: {
         <div className="ocean-snow" aria-hidden="true">
           {snow.map((style, index) => <span className="ocean-snow-particle" key={index} style={style} />)}
         </div>
+        <div className="ocean-food" ref={food} aria-hidden="true"><i /><i /><i /></div>
         {progress.collection.length === 0 && (
           <p className="ocean-empty card">ステージをクリアして集めたアイテムを、ここに飾れるよ。</p>
         )}
@@ -1096,6 +1152,7 @@ function Ocean({ progress, place, back }: {
         })}
         <div className="ocean-selection" aria-live="polite">
           {selected && <span className="ocean-chip">{selected.name}</span>}
+          {feedingMode === 'still' && <span className="ocean-chip">えさをあげたよ</span>}
         </div>
       </div>
     </main>
