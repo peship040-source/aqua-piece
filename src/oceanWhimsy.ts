@@ -10,13 +10,18 @@ const turns = [
 ] as const
 
 type WhimsyOffset = { x: number; y: number; rotation: number; scale: number }
+export type OceanWhimsyPlayback = { interruptedWindow?: number }
 
-export function oceanWhimsyOffset(id: OceanSwimmer, elapsedMs: number): WhimsyOffset | undefined {
+export function oceanWhimsyOffset(
+  id: OceanSwimmer, elapsedMs: number, playback?: OceanWhimsyPlayback, interrupted = false,
+): WhimsyOffset | undefined {
   if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return
   const cycle = Math.floor(elapsedMs / cycleMs)
   const turn = turns[cycle % turns.length]
   const eventMs = elapsedMs % cycleMs - startMs
   if (id !== turn.id || eventMs < 0 || eventMs >= turn.duration) return
+  if (interrupted && playback) playback.interruptedWindow = cycle
+  if (interrupted || playback?.interruptedWindow === cycle) return
 
   const progress = eventMs / turn.duration
   const eased = progress * progress * (3 - 2 * progress)

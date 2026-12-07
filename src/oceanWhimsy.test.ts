@@ -97,3 +97,30 @@ describe('ocean whimsy', () => {
     expect(oceanSwimmerPose(id, time, Infinity, Infinity, undefined, true)).toEqual(oceanSwimPose(id, time))
   })
 })
+
+it.each(windows)('cuts off the current $id window after a tap and allows its next window', ({ id, start, duration }) => {
+  const playback = {}
+  const before = start + duration / 8
+  const interrupted = start + duration / 4
+  const after = interrupted + oceanTapDuration[id]
+  const pose = (time: number, sinceTap = Infinity, turn?: ReturnType<typeof startOceanTurtleTurn>) =>
+    oceanSwimmerPose(id, time, Infinity, sinceTap, turn, false, playback)
+  expect(pose(before)).not.toEqual(oceanSwimPose(id, before))
+  const turn = id === 'sea-turtle' ? startOceanTurtleTurn(interrupted) : undefined
+  pose(interrupted, turn ? Infinity : 0, turn)
+  expect(after).toBeLessThan(start + duration)
+  expect(pose(after, Infinity, turn)).toEqual(oceanSwimPose(id, after, Infinity, turn))
+  expect(pose(240_000 + before)).not.toEqual(oceanSwimPose(id, 240_000 + before))
+})
+
+it('does not resume a window when feeding ends partway through it', () => {
+  const playback = {}
+  const id = 'sea-turtle'
+  const before = 21_000
+  const after = 24_000
+  expect(oceanSwimmerPose(id, before, Infinity, Infinity, undefined, false, playback))
+    .not.toEqual(oceanSwimPose(id, before))
+  oceanSwimmerPose(id, 22_000, 6000, Infinity, undefined, false, playback)
+  expect(oceanSwimmerPose(id, after, Infinity, Infinity, undefined, false, playback))
+    .toEqual(oceanSwimPose(id, after))
+})

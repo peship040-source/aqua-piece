@@ -1,5 +1,5 @@
 import { oceanSwimPose, oceanTapDuration, type OceanSwimmer, type startOceanTurtleTurn } from './oceanSwim'
-import { oceanWhimsyOffset } from './oceanWhimsy'
+import { oceanWhimsyOffset, type OceanWhimsyPlayback } from './oceanWhimsy'
 
 const phases = [
   { name: 'DROP', endsAt: 800 },
@@ -71,6 +71,7 @@ export function oceanFeedingPose(id: OceanSwimmer, normal: SwimPose, elapsedMs: 
 export function oceanSwimmerPose(
   id: OceanSwimmer, swimElapsedMs: number, feedingElapsedMs: number,
   sinceTapMs: number, turtleTurn?: ReturnType<typeof startOceanTurtleTurn>, reducedMotion = false,
+  whimsyPlayback?: OceanWhimsyPlayback,
 ): SwimPose & { rotation?: number } {
   const swim = oceanSwimPose(id, swimElapsedMs, sinceTapMs, turtleTurn)
   const reacting = sinceTapMs < oceanTapDuration[id]
@@ -79,11 +80,10 @@ export function oceanSwimmerPose(
   // The turtle's turn already follows a continuous path, including after the turn ends.
   const normal = reacting ? oceanSwimPose(id, swimElapsedMs, Infinity, turtleTurn) : swim
   const feeding = oceanFeedingPose(id, normal, feedingElapsedMs)
+  const feedingActive = feedingElapsedMs >= 0 && feedingElapsedMs < oceanFeedingDuration
+  const offset = oceanWhimsyOffset(id, swimElapsedMs, whimsyPlayback, reacting || !!turning || feedingActive)
   if (!reacting && !turning) {
-    const feedingActive = feedingElapsedMs >= 0 && feedingElapsedMs < oceanFeedingDuration
-    if (feedingActive || reducedMotion) return feeding
-    const offset = oceanWhimsyOffset(id, swimElapsedMs)
-    if (!offset) return feeding
+    if (reducedMotion || !offset) return feeding
     return {
       ...feeding,
       x: feeding.x + offset.x,

@@ -7,7 +7,9 @@ import { ITEMS, itemForStage, type ItemDef } from './game/items'
 import { ENDLESS_DEF, earnedStars, STAGES, stageDef, type StageDef } from './game/stages'
 import { oceanEnvironmentAt } from './oceanEnvironment'
 import { oceanFeedingDuration, oceanFoodAt, oceanReducedFeedingDuration, oceanSwimmerPose } from './oceanFeeding'
+import { oceanPlacements, setOceanHidden } from './oceanPlacement'
 import { isOceanSwimmer, oceanTapDuration, startOceanTurtleTurn, type OceanSwimmer } from './oceanSwim'
+import type { OceanWhimsyPlayback } from './oceanWhimsy'
 import { loadSave, recordClear, storeSave, type CurrentGame, type OceanPosition, type Progress, type Save } from './save'
 import { Board } from './pixi/Board'
 import { gems } from './pixi/textures'
@@ -827,19 +829,20 @@ function Play({ initial, fresh, progress, onGameChange, select, choose }: {
   )
 }
 
-const oceanSpots: OceanPosition[] = [
-  { x: .28, y: .89 }, { x: .72, y: .89 }, { x: .5, y: .68 },
-  { x: .18, y: .57 }, { x: .82, y: .57 }, { x: .21, y: .33 },
-  { x: .5, y: .18 }, { x: .5, y: .43 }, { x: .79, y: .34 }, { x: .82, y: .77 },
-]
 type OceanPointer = PointerEvent & { currentTarget: HTMLButtonElement }
 
-function Ocean({ progress, place, back }: {
-  progress: Progress; place: (id: string, position: OceanPosition) => void; back: () => void
+function Ocean({ progress, place, setHidden, back }: {
+  progress: Progress
+  place: (id: string, position: OceanPosition) => void
+  setHidden: (id: string, hidden: boolean) => void
+  back: () => void
 }) {
   const scene = useRef<HTMLDivElement>(null)
   const food = useRef<HTMLDivElement>(null)
   const startFeeding = useRef<() => void>(null)
+  const refreshSwimmers = useRef<() => void>(null)
+  const storedButton = useRef<HTMLButtonElement>(null)
+  const restoreControlsFocus = useRef(false)
   const viewButton = useRef<HTMLButtonElement>(null)
   const exitButton = useRef<HTMLButtonElement>(null)
   const wasViewing = useRef(false)
@@ -856,6 +859,9 @@ function Ocean({ progress, place, back }: {
   const [selected, setSelected] = useState<ItemDef | null>(null)
   const [feedingMode, setFeedingMode] = useState<'moving' | 'still' | null>(null)
   const [viewing, setViewing] = useState(false)
+  const [storedOpen, setStoredOpen] = useState(false)
+  const placements = oceanPlacements(progress)
+  const stored = placements.filter(entry => entry.hidden)
   useLayoutEffect(() => {
     if (viewing) exitButton.current?.focus({ preventScroll: true })
     else if (wasViewing.current) viewButton.current?.focus({ preventScroll: true })
@@ -928,6 +934,7 @@ function Ocean({ progress, place, back }: {
     clock.elapsed = 0
     clock.taps.clear()
     clock.turtleTurn = undefined
+    const whimsyPlayback: OceanWhimsyPlayback = {}
     setFeedingMode(null)
     let feeding: { startedAt: number; reducedMotion: boolean } | undefined
     let feedingTimer = 0
@@ -961,7 +968,7 @@ function Ocean({ progress, place, back }: {
         const reacting = sinceTap < oceanTapDuration[id]
         if (!reacting && startedAt !== undefined) clock.taps.delete(id)
         const { x, y, facing, scale, brightness, rotation } = oceanSwimmerPose(
-          id, clock.elapsed, elapsed, sinceTap, clock.turtleTurn, preference.matches,
+          id, clock.elapsed, elapsed, sinceTap, clock.turtleTurn, preference.matches, whimsyPlayback,
         )
         const artworkDirection = id === 'sea-turtle' ? 1 : -1
         // Keep a paused turtle visible even if reduced motion is enabled mid-turn.
@@ -987,6 +994,7 @@ function Ocean({ progress, place, back }: {
       if (Number.isFinite(elapsed)) paintFood(elapsed, false)
       positionSwimmers(elapsed)
       queueFrame()
+      if (!request) previousFrame = undefined
     }
 
     function queueFrame() {
@@ -1018,6 +1026,10 @@ function Ocean({ progress, place, back }: {
       feedingTimer = window.setTimeout(finishFeeding, duration)
       queueFrame()
     }
+    refreshSwimmers.current = () => {
+      positionSwimmers(feedingElapsed(performance.now()))
+      queueFrame()
+    }
     positionSwimmers()
     const observer = new ResizeObserver(() => {
       width = container.clientWidth
@@ -1029,6 +1041,7 @@ function Ocean({ progress, place, back }: {
     preference.addEventListener('change', syncMotion)
     return () => {
       startFeeding.current = null
+      refreshSwimmers.current = null
       window.clearTimeout(feedingTimer)
       foodStyle.opacity = '0'
       observer.disconnect()
@@ -1036,6 +1049,27 @@ function Ocean({ progress, place, back }: {
       cancelAnimationFrame(request)
     }
   }, [progress.collection])
+
+  useLayoutEffect(() => {
+    refreshSwimmers.current?.()
+    if (restoreControlsFocus.current) {
+      const control = storedButton.current ?? viewButton.current
+      control?.focus({ preventScroll: true })
+      restoreControlsFocus.current = false
+    }
+  }, [progress.oceanHidden])
+
+  function changeVisibility(id: string, hidden: boolean) {
+    setSelected(null)
+    if (!hidden && stored.length === 1) setStoredOpen(false)
+    restoreControlsFocus.current = true
+    setHidden(id, hidden)
+  }
+
+  function selectItem(item: ItemDef) {
+    setStoredOpen(false)
+    setSelected(item)
+  }
 
   function startDrag(event: OceanPointer) {
     if (event.button !== 0 || gesture.current) return
@@ -1077,15 +1111,25 @@ function Ocean({ progress, place, back }: {
           <button type="button" className="button back" onClick={back}>もどる</button>
           <h1>マイオーシャン</h1>
           <button type="button" className="button ocean-view" ref={button => { viewButton.current = button }}
-            onClick={() => setViewing(true)}>鑑賞</button>
+            onClick={() => { setStoredOpen(false); setViewing(true) }}>鑑賞</button>
           <p>飾りはドラッグで置き場所を変えられるよ</p>
-          <button type="button" className="button ocean-feed" disabled={feedingMode !== null}
-            onClick={() => startFeeding.current?.()}>えさをあげる</button>
+          <div className="ocean-actions">
+            <button type="button" className="button ocean-feed" disabled={feedingMode !== null}
+              onClick={() => startFeeding.current?.()}>えさをあげる</button>
+            {stored.length > 0 && (
+              <button type="button" className="button ocean-stored-toggle"
+                ref={button => { storedButton.current = button }}
+                aria-expanded={storedOpen} aria-controls={storedOpen ? 'ocean-stored' : undefined}
+                onClick={() => { setSelected(null); setStoredOpen(open => !open) }}>
+                しまったもの（{stored.length}）
+              </button>
+            )}
+          </div>
         </header>
       </div>
       <div className="ocean-scene" ref={scene} {...{
         onClick: (event: MouseEvent) => {
-          if (event.target instanceof Element && !event.target.closest('.ocean-item')) setSelected(null)
+          if (event.target instanceof Element && !event.target.closest('.ocean-item, .ocean-selection, .ocean-stored')) setSelected(null)
         },
       }}>
         <div className="ocean-rays" aria-hidden="true">
@@ -1111,11 +1155,22 @@ function Ocean({ progress, place, back }: {
             ステージをクリアして集めたアイテムを、ここに飾れるよ。
           </p>
         )}
-        {ITEMS.map((item, index) => {
-          if (!progress.collection.includes(item.id)) return null
+        {storedOpen && !viewing && stored.length > 0 && (
+          <section className="ocean-stored card" id="ocean-stored" aria-label="しまったもの">
+            {stored.map(({ item }) => (
+              <div className="ocean-stored-row" key={item.id}>
+                <ItemIcon itemId={item.id} owned size={36} />
+                <span>{item.name}</span>
+                <button type="button" className="button" aria-label={`${item.name}を出す`}
+                  onClick={() => changeVisibility(item.id, false)}>出す</button>
+              </div>
+            ))}
+          </section>
+        )}
+        {placements.filter(entry => !entry.hidden).map(({ item, index, position: savedPosition }) => {
           const swimmer = isOceanSwimmer(item.id) ? item.id : undefined
           const moving = !swimmer && drag?.id === item.id
-          const position = swimmer ? undefined : moving ? drag.position : progress.ocean[item.id] ?? oceanSpots[index]
+          const position = swimmer ? undefined : moving ? drag.position : savedPosition
           return (
             <button
               key={item.id} type="button"
@@ -1137,14 +1192,14 @@ function Ocean({ progress, place, back }: {
                   const position = dragPosition(event)
                   cancelDrag(event)
                   if (position) place(item.id, position)
-                  else setSelected(item)
+                  else selectItem(item)
                 },
                 onPointerCancel: cancelDrag,
                 onLostPointerCapture: cancelDrag,
               })}
               {...{
                 onClick: (event?: MouseEvent) => {
-                  if (swimmer || event?.detail === 0) setSelected(item)
+                  if (swimmer || event?.detail === 0) selectItem(item)
                   if (swimmer && !window.matchMedia(motionPreference).matches) {
                     const clock = swimClock.current
                     if (swimmer === 'sea-turtle') {
@@ -1167,7 +1222,13 @@ function Ocean({ progress, place, back }: {
           )
         })}
         <div className="ocean-selection ocean-chrome" aria-live="polite" aria-hidden={viewing}>
-          {selected && <span className="ocean-chip">{selected.name}</span>}
+          {selected && (
+            <span className="ocean-chip ocean-selected-item">
+              {selected.name}
+              {!viewing && <button type="button" className="button" aria-label={`${selected.name}をしまう`}
+                onClick={() => changeVisibility(selected.id, true)}>しまう</button>}
+            </span>
+          )}
           {feedingMode === 'still' && <span className="ocean-chip">えさをあげたよ</span>}
         </div>
         {viewing && (
@@ -1260,6 +1321,7 @@ function App() {
             place={(id, position) => persist({
               ...save, progress: { ...save.progress, ocean: { ...save.progress.ocean, [id]: position } },
             })}
+            setHidden={(id, hidden) => persist({ ...save, progress: setOceanHidden(save.progress, id, hidden) })}
           />
         ) : (
           <Play

@@ -27,6 +27,7 @@ declare module 'react/jsx-runtime' {
       'aria-hidden'?: boolean | 'true' | 'false'
       'aria-busy'?: boolean
       'aria-controls'?: string
+      'aria-expanded'?: boolean
       'aria-live'?: 'polite'
       'aria-pressed'?: boolean
       'aria-valuenow'?: number

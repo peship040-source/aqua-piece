@@ -535,12 +535,17 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   justify-self: end;
   padding-inline: 10px;
 }
-.ocean-feed {
+.ocean-actions {
   grid-column: 1 / -1;
   justify-self: center;
-  min-height: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
   margin-top: 4px;
 }
+.ocean-actions .button { min-height: 44px; }
+.ocean-stored-toggle { font-size: .8rem; }
 .ocean-feed:disabled {
   opacity: .72;
   cursor: default;
@@ -740,6 +745,34 @@ button:focus-visible { outline: 2px solid #e3fffa; outline-offset: 3px; }
   font-weight: 750;
 }
 .ocean-chip + .ocean-chip { margin-inline-start: 6px; }
+.ocean-selected-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ocean-selected-item .button {
+  min-height: 44px;
+  pointer-events: auto;
+}
+.ocean-stored {
+  position: absolute;
+  z-index: 5;
+  inset: 12px 12px auto auto;
+  width: min(18rem, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  padding: 8px 12px;
+  background: #103e50;
+  color: #eefdf9;
+}
+.ocean-stored-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+.ocean-stored-row + .ocean-stored-row { margin-top: 6px; }
+.ocean-stored-row .button { min-height: 44px; }
 .ocean-empty {
   position: absolute;
   inset: 0;
