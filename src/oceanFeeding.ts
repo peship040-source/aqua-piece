@@ -1,4 +1,5 @@
 import { oceanSwimPose, oceanTapDuration, type OceanSwimmer, type startOceanTurtleTurn } from './oceanSwim'
+import { oceanWhimsyOffset } from './oceanWhimsy'
 
 const phases = [
   { name: 'DROP', endsAt: 800 },
@@ -69,8 +70,8 @@ export function oceanFeedingPose(id: OceanSwimmer, normal: SwimPose, elapsedMs: 
 
 export function oceanSwimmerPose(
   id: OceanSwimmer, swimElapsedMs: number, feedingElapsedMs: number,
-  sinceTapMs: number, turtleTurn?: ReturnType<typeof startOceanTurtleTurn>,
-): SwimPose {
+  sinceTapMs: number, turtleTurn?: ReturnType<typeof startOceanTurtleTurn>, reducedMotion = false,
+): SwimPose & { rotation?: number } {
   const swim = oceanSwimPose(id, swimElapsedMs, sinceTapMs, turtleTurn)
   const reacting = sinceTapMs < oceanTapDuration[id]
   const turning = id === 'sea-turtle' && turtleTurn
@@ -78,7 +79,19 @@ export function oceanSwimmerPose(
   // The turtle's turn already follows a continuous path, including after the turn ends.
   const normal = reacting ? oceanSwimPose(id, swimElapsedMs, Infinity, turtleTurn) : swim
   const feeding = oceanFeedingPose(id, normal, feedingElapsedMs)
-  if (!reacting && !turning) return feeding
+  if (!reacting && !turning) {
+    const feedingActive = feedingElapsedMs >= 0 && feedingElapsedMs < oceanFeedingDuration
+    if (feedingActive || reducedMotion) return feeding
+    const offset = oceanWhimsyOffset(id, swimElapsedMs)
+    if (!offset) return feeding
+    return {
+      ...feeding,
+      x: feeding.x + offset.x,
+      y: feeding.y + offset.y,
+      scale: feeding.scale + offset.scale,
+      ...(offset.rotation ? { rotation: offset.rotation } : {}),
+    }
+  }
   if (feeding === normal) return swim
 
   // Apply the dash or hop relative to the feeding position and keep the tap's visual pose.

@@ -840,6 +840,9 @@ function Ocean({ progress, place, back }: {
   const scene = useRef<HTMLDivElement>(null)
   const food = useRef<HTMLDivElement>(null)
   const startFeeding = useRef<() => void>(null)
+  const viewButton = useRef<HTMLButtonElement>(null)
+  const exitButton = useRef<HTMLButtonElement>(null)
+  const wasViewing = useRef(false)
   const swimmers = useRef(new Map<OceanSwimmer, HTMLButtonElement>())
   const swimClock = useRef({
     elapsed: 0,
@@ -852,6 +855,13 @@ function Ocean({ progress, place, back }: {
   const [drag, setDrag] = useState<{ id: string; position: OceanPosition } | null>(null)
   const [selected, setSelected] = useState<ItemDef | null>(null)
   const [feedingMode, setFeedingMode] = useState<'moving' | 'still' | null>(null)
+  const [viewing, setViewing] = useState(false)
+  useLayoutEffect(() => {
+    if (viewing) exitButton.current?.focus({ preventScroll: true })
+    else if (wasViewing.current) viewButton.current?.focus({ preventScroll: true })
+    wasViewing.current = viewing
+  }, [viewing])
+
   useLayoutEffect(() => {
     const container = scene.current
     if (!container) return
@@ -950,21 +960,21 @@ function Ocean({ progress, place, back }: {
         const sinceTap = startedAt === undefined ? Infinity : clock.elapsed - startedAt
         const reacting = sinceTap < oceanTapDuration[id]
         if (!reacting && startedAt !== undefined) clock.taps.delete(id)
-        const { x, y, facing, scale, brightness } = oceanSwimmerPose(id, clock.elapsed, elapsed, sinceTap, clock.turtleTurn)
+        const { x, y, facing, scale, brightness, rotation } = oceanSwimmerPose(
+          id, clock.elapsed, elapsed, sinceTap, clock.turtleTurn, preference.matches,
+        )
         const artworkDirection = id === 'sea-turtle' ? 1 : -1
         // Keep a paused turtle visible even if reduced motion is enabled mid-turn.
         const visibleFacing = preference.matches ? Math.sign(facing) || 1 : facing
         button.style.transform = `translate(${x * width}px, ${y * height}px) translate(-50%, -50%)`
         button.style.setProperty('--swim-facing', String(visibleFacing * artworkDirection))
-        if (id === 'jellyfish') {
-          if (reacting) {
-            button.style.setProperty('--swim-scale', String(scale))
-            button.style.setProperty('--swim-glow', 'brightness(' + brightness + ')')
-          } else if (button.style.getPropertyValue('--swim-scale')) {
-            button.style.removeProperty('--swim-scale')
-            button.style.removeProperty('--swim-glow')
-          }
-        }
+        if (rotation) button.style.setProperty('--swim-rotation', `${rotation}deg`)
+        else if (button.style.getPropertyValue('--swim-rotation')) button.style.removeProperty('--swim-rotation')
+        if (id !== 'jellyfish') continue
+        if (scale !== 1) button.style.setProperty('--swim-scale', String(scale))
+        else if (button.style.getPropertyValue('--swim-scale')) button.style.removeProperty('--swim-scale')
+        if (brightness !== 1) button.style.setProperty('--swim-glow', `brightness(${brightness})`)
+        else if (button.style.getPropertyValue('--swim-glow')) button.style.removeProperty('--swim-glow')
       }
     }
 
@@ -1061,14 +1071,18 @@ function Ocean({ progress, place, back }: {
   }
 
   return (
-    <main className="game ocean-screen">
-      <header className="ocean-header">
-        <button type="button" className="button back" onClick={back}>もどる</button>
-        <h1>マイオーシャン</h1>
-        <p>飾りはドラッグで置き場所を変えられるよ</p>
-        <button type="button" className="button ocean-feed" disabled={feedingMode !== null}
-          onClick={() => startFeeding.current?.()}>えさをあげる</button>
-      </header>
+    <main className={`game ocean-screen${viewing ? ' ocean-viewing' : ''}`}>
+      <div className="ocean-header-slot">
+        <header className="ocean-header ocean-chrome" inert={viewing}>
+          <button type="button" className="button back" onClick={back}>もどる</button>
+          <h1>マイオーシャン</h1>
+          <button type="button" className="button ocean-view" ref={button => { viewButton.current = button }}
+            onClick={() => setViewing(true)}>鑑賞</button>
+          <p>飾りはドラッグで置き場所を変えられるよ</p>
+          <button type="button" className="button ocean-feed" disabled={feedingMode !== null}
+            onClick={() => startFeeding.current?.()}>えさをあげる</button>
+        </header>
+      </div>
       <div className="ocean-scene" ref={scene} {...{
         onClick: (event: MouseEvent) => {
           if (event.target instanceof Element && !event.target.closest('.ocean-item')) setSelected(null)
@@ -1093,7 +1107,9 @@ function Ocean({ progress, place, back }: {
         </div>
         <div className="ocean-food" ref={food} aria-hidden="true"><i /><i /><i /></div>
         {progress.collection.length === 0 && (
-          <p className="ocean-empty card">ステージをクリアして集めたアイテムを、ここに飾れるよ。</p>
+          <p className="ocean-empty ocean-chrome card" aria-hidden={viewing}>
+            ステージをクリアして集めたアイテムを、ここに飾れるよ。
+          </p>
         )}
         {ITEMS.map((item, index) => {
           if (!progress.collection.includes(item.id)) return null
@@ -1150,10 +1166,14 @@ function Ocean({ progress, place, back }: {
             </button>
           )
         })}
-        <div className="ocean-selection" aria-live="polite">
+        <div className="ocean-selection ocean-chrome" aria-live="polite" aria-hidden={viewing}>
           {selected && <span className="ocean-chip">{selected.name}</span>}
           {feedingMode === 'still' && <span className="ocean-chip">えさをあげたよ</span>}
         </div>
+        {viewing && (
+          <button type="button" className="ocean-view-exit" aria-label="鑑賞を終了"
+            ref={button => { exitButton.current = button }} onClick={() => setViewing(false)}>終了</button>
+        )}
       </div>
     </main>
   )

@@ -41,7 +41,7 @@ declare module 'react/jsx-runtime' {
     }
     interface IntrinsicElements {
       main: Attributes
-      header: Attributes
+      header: Attributes & { inert?: boolean }
       h1: Attributes
       h2: Attributes
       p: Attributes
