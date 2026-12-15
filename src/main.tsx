@@ -6,10 +6,10 @@ import { adjacent, playWithSteps, seededRng, stageFor, status, type Game } from 
 import { ITEMS, itemForStage, type ItemDef } from './game/items'
 import { ENDLESS_DEF, earnedStars, STAGES, stageDef, type StageDef } from './game/stages'
 import { oceanEnvironmentAt } from './oceanEnvironment'
-import { oceanFeedingDuration, oceanFoodAt, oceanReducedFeedingDuration, oceanSwimmerPose } from './oceanFeeding'
+import { oceanFeedingDuration, oceanFoodAt, oceanReducedFeedingDuration } from './oceanFeeding'
 import { oceanPlacements, setOceanHidden } from './oceanPlacement'
-import { isOceanSwimmer, oceanTapDuration, startOceanTurtleTurn, type OceanSwimmer } from './oceanSwim'
-import type { OceanWhimsyPlayback } from './oceanWhimsy'
+import { isOceanSwimmer, type OceanSwimmer } from './oceanSwim'
+import { OceanPlayback } from './oceanPlayback'
 import { loadSave, recordClear, storeSave, type CurrentGame, type OceanPosition, type Progress, type Save } from './save'
 import { Board } from './pixi/Board'
 import { gems } from './pixi/textures'
@@ -37,20 +37,22 @@ function collectionColor(def: StageDef) {
 }
 
 const snowByDepth = {
-  shallow: { count: 0, opacity: 0 },
+  shallow: { count: 10, opacity: 0.30 },
   mid: { count: 8, opacity: 0.24 },
   deep: { count: 16, opacity: 0.34 },
   abyss: { count: 26, opacity: 0.44 },
 }
 
-function SeaAmbience({ depth, showSilhouettes }: {
+function SeaAmbience({ depth = 'shallow', showSilhouettes, ocean = false }: {
   depth?: ReturnType<typeof depthTier>
   showSilhouettes: boolean
+  ocean?: boolean
 }) {
   const bubbles = useMemo(() => Array.from({ length: 12 }, (_, index) => {
     const duration = 18 + (index * 7) % 15
     return {
       left: `${5 + (index * 17) % 91}%`,
+      '--particle-height': `${8 + (index * 19) % 85}%`,
       width: 4 + (index * 5) % 14,
       animationDuration: `${duration}s`,
       animationDelay: `${-duration * ((index * 7) % 13) / 13}s`,
@@ -60,12 +62,12 @@ function SeaAmbience({ depth, showSilhouettes }: {
   }), [])
 
   const snow = useMemo(() => {
-    if (!depth) return []
-    const { count, opacity } = snowByDepth[depth]
+    const { count, opacity } = ocean ? { count: 25, opacity: .44 } : snowByDepth[depth]
     return Array.from({ length: count }, (_, index) => {
       const duration = 34 + (index * 19) % 29
       return {
         left: `${(index * 37 + 11) % 101}%`,
+        '--particle-height': `${5 + (index * 23) % 90}%`,
         width: 1 + ((index * 11) % 7) / 4,
         animationDuration: `${duration}s`,
         animationDelay: `${-duration * ((index * 17 + 3) % 31) / 31}s`,
@@ -73,11 +75,17 @@ function SeaAmbience({ depth, showSilhouettes }: {
         '--snow-drift': `${(index % 2 ? -1 : 1) * (10 + (index * 13) % 33)}px`,
       }
     })
-  }, [depth])
+  }, [depth, ocean])
 
   return (
     <div className="sea-ambience" data-depth={depth} aria-hidden="true">
-      <div className="sea-ray" />
+      {[0, 1, 2].map(index => (
+        <span className="sea-ray" key={index} style={{
+          left: `${8 + index * 26}%`, width: `${[25, 16, 21][index]}%`, height: `${[84, 62, 72][index]}%`,
+          '--ray-offset': `${(index - 1) * 5}deg`, animationDuration: `${24 + index * 5}s`,
+          animationDelay: `${-7 - index * 9}s`,
+        }} />
+      ))}
       {showSilhouettes && (
         <svg
           className="sea-silhouettes" viewBox="0 0 800 100" width={800} height={100}
@@ -709,6 +717,7 @@ function Play({ initial, fresh, progress, onGameChange, select, choose }: {
   const shownChain = frame?.chain ?? chain
   const best = progress.best[def.id]
   const next = result === 'won' ? stageDef(def.id + 1) : undefined
+  const clearLight = !endless && result === 'won' && !playback
   const showGoalBanner = !endless && !goalBannerFinished && result === 'won' && game.moves > 0
     && (color === undefined ? score : count) >= def.target
 
@@ -787,7 +796,7 @@ function Play({ initial, fresh, progress, onGameChange, select, choose }: {
     : message || (chain > 1 ? `${chain}連鎖！` : 'となり合う宝石をタップして入れ替えよう。')
 
   return (
-    <main className={`game play-screen depth-${depth}`}>
+    <main className={`game play-screen depth-${depth}${clearLight ? ' play-cleared' : ''}`}>
       <header className="play-header">
         <button type="button" className="button back" onClick={select}>もどる</button>
         <h1>{endless ? 'エンドレス' : `ステージ ${def.id}`}</h1>
@@ -814,7 +823,8 @@ function Play({ initial, fresh, progress, onGameChange, select, choose }: {
           )}
         </div>
       </div>
-      <p className="feedback" role="status">{result !== 'playing' && !playback ? '' : feedback}</p>
+      <p className="feedback" data-chain={shownChain > 1 && result === 'playing' ? Math.min(shownChain, 5) : undefined}
+        role="status">{result !== 'playing' && !playback ? '' : feedback}</p>
       <footer>
         {!endless && best !== undefined && <p className="best">ベスト <strong>{formatNumber(best)}</strong></p>}
         <button type="button" className="button restart" onClick={restart} disabled={!!playback}>リスタート</button>
@@ -847,11 +857,7 @@ function Ocean({ progress, place, setHidden, back }: {
   const exitButton = useRef<HTMLButtonElement>(null)
   const wasViewing = useRef(false)
   const swimmers = useRef(new Map<OceanSwimmer, HTMLButtonElement>())
-  const swimClock = useRef({
-    elapsed: 0,
-    taps: new Map<OceanSwimmer, number>(),
-    turtleTurn: undefined as ReturnType<typeof startOceanTurtleTurn> | undefined,
-  })
+  const swimClock = useRef<OceanPlayback>(null)
   const gesture = useRef<{
     pointerId: number; startX: number; startY: number; offsetX: number; offsetY: number; moved: boolean
   }>(null)
@@ -907,18 +913,6 @@ function Ocean({ progress, place, setHidden, back }: {
       preference.removeEventListener('change', syncEnvironment)
     }
   }, [])
-  const snow = useMemo(() => Array.from({ length: 25 }, (_, index) => {
-    const duration = 36 + (index * 11) % 23
-    const phase = ((index * 7) % 25 + .5) / 25
-    return {
-      left: `${3 + (index * 37) % 95}%`,
-      animationDuration: `${duration}s`,
-      animationDelay: `${-duration * phase}s`,
-      '--snow-size': `${1 + ((index * 5) % 7) * .25}px`,
-      '--snow-opacity': .18 + ((index * 3) % 8) * .04,
-      '--snow-drift': `${(index % 2 ? -1 : 1) * (8 + (index * 13) % 21)}px`,
-    }
-  }), [])
 
   useLayoutEffect(() => {
     const container = scene.current
@@ -930,11 +924,8 @@ function Ocean({ progress, place, setHidden, back }: {
     const preference = window.matchMedia(motionPreference)
     let width = container.clientWidth
     let height = container.clientHeight
-    const clock = swimClock.current
-    clock.elapsed = 0
-    clock.taps.clear()
-    clock.turtleTurn = undefined
-    const whimsyPlayback: OceanWhimsyPlayback = {}
+    const clock = new OceanPlayback()
+    swimClock.current = clock
     setFeedingMode(null)
     let feeding: { startedAt: number; reducedMotion: boolean } | undefined
     let feedingTimer = 0
@@ -963,18 +954,10 @@ function Ocean({ progress, place, setHidden, back }: {
 
     function positionSwimmers(elapsed = Infinity) {
       for (const [id, button] of buttons) {
-        const startedAt = clock.taps.get(id)
-        const sinceTap = startedAt === undefined ? Infinity : clock.elapsed - startedAt
-        const reacting = sinceTap < oceanTapDuration[id]
-        if (!reacting && startedAt !== undefined) clock.taps.delete(id)
-        const { x, y, facing, scale, brightness, rotation } = oceanSwimmerPose(
-          id, clock.elapsed, elapsed, sinceTap, clock.turtleTurn, preference.matches, whimsyPlayback,
-        )
+        const { x, y, facing, scale, brightness, rotation } = clock.pose(id, elapsed, preference.matches)
         const artworkDirection = id === 'sea-turtle' ? 1 : -1
-        // Keep a paused turtle visible even if reduced motion is enabled mid-turn.
-        const visibleFacing = preference.matches ? Math.sign(facing) || 1 : facing
         button.style.transform = `translate(${x * width}px, ${y * height}px) translate(-50%, -50%)`
-        button.style.setProperty('--swim-facing', String(visibleFacing * artworkDirection))
+        button.style.setProperty('--swim-facing', String(facing * artworkDirection))
         if (rotation) button.style.setProperty('--swim-rotation', `${rotation}deg`)
         else if (button.style.getPropertyValue('--swim-rotation')) button.style.removeProperty('--swim-rotation')
         if (id !== 'jellyfish') continue
@@ -1009,7 +992,7 @@ function Ocean({ progress, place, setHidden, back }: {
       previousFrame = undefined
       if (preference.matches) {
         if (feeding && !feeding.reducedMotion) finishFeeding()
-        clock.taps.clear()
+        clock.pauseMotion()
         positionSwimmers()
       } else {
         queueFrame()
@@ -1042,6 +1025,7 @@ function Ocean({ progress, place, setHidden, back }: {
     return () => {
       startFeeding.current = null
       refreshSwimmers.current = null
+      swimClock.current = null
       window.clearTimeout(feedingTimer)
       foodStyle.opacity = '0'
       observer.disconnect()
@@ -1060,6 +1044,7 @@ function Ocean({ progress, place, setHidden, back }: {
   }, [progress.oceanHidden])
 
   function changeVisibility(id: string, hidden: boolean) {
+    if (isOceanSwimmer(id)) swimClock.current?.resetSwimmer(id)
     setSelected(null)
     if (!hidden && stored.length === 1) setStoredOpen(false)
     restoreControlsFocus.current = true
@@ -1132,11 +1117,7 @@ function Ocean({ progress, place, setHidden, back }: {
           if (event.target instanceof Element && !event.target.closest('.ocean-item, .ocean-selection, .ocean-stored')) setSelected(null)
         },
       }}>
-        <div className="ocean-rays" aria-hidden="true">
-          <span className="ocean-ray" style={{ left: '7%', width: '25%', height: '73%', '--ray-offset': '-5deg', animationDuration: '24s', animationDelay: '-7s' }} />
-          <span className="ocean-ray" style={{ left: '31%', width: '16%', height: '59%', '--ray-offset': '0deg', animationDuration: '29s', animationDelay: '-19s' }} />
-          <span className="ocean-ray" style={{ left: '58%', width: '21%', height: '67%', '--ray-offset': '5deg', animationDuration: '34s', animationDelay: '-26s' }} />
-        </div>
+        <SeaAmbience showSilhouettes={false} ocean />
         <div className="ocean-sand" aria-hidden="true"><BoardDecorations depth="shallow" /></div>
         <svg className="ocean-seaweed" viewBox="0 0 640 144" width={640} height={144}
           aria-hidden="true" {...{ preserveAspectRatio: 'xMidYMax slice', focusable: 'false' }}>
@@ -1145,10 +1126,6 @@ function Ocean({ progress, place, setHidden, back }: {
           <path d="M491 119C490 100 479 88 479 66C490 79 500 89 501 106C506 86 518 81 518 59C529 83 513 102 507 119Z" />
           <path d="M572 128C552 105 567 85 544 62C571 72 576 93 578 112C587 80 566 58 588 23C580 59 605 79 588 112C604 102 614 83 622 75C622 100 603 121 589 131Z" />
         </svg>
-        <SeaAmbience showSilhouettes={false} />
-        <div className="ocean-snow" aria-hidden="true">
-          {snow.map((style, index) => <span className="ocean-snow-particle" key={index} style={style} />)}
-        </div>
         <div className="ocean-food" ref={food} aria-hidden="true"><i /><i /><i /></div>
         {progress.collection.length === 0 && (
           <p className="ocean-empty ocean-chrome card" aria-hidden={viewing}>
@@ -1201,12 +1178,7 @@ function Ocean({ progress, place, setHidden, back }: {
                 onClick: (event?: MouseEvent) => {
                   if (swimmer || event?.detail === 0) selectItem(item)
                   if (swimmer && !window.matchMedia(motionPreference).matches) {
-                    const clock = swimClock.current
-                    if (swimmer === 'sea-turtle') {
-                      clock.turtleTurn = startOceanTurtleTurn(clock.elapsed, clock.turtleTurn)
-                    } else if (!clock.taps.has(swimmer)) {
-                      clock.taps.set(swimmer, clock.elapsed)
-                    }
+                    swimClock.current?.tap(swimmer)
                   }
                 },
               }}

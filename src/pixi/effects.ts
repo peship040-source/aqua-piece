@@ -180,11 +180,18 @@ export function createEffects(layer: Container) {
     layer.addChild(shape)
     return { shape, x: 0, y: 0, vx: 0, vy: 0 }
   })
-  const sparkles = Array.from({ length: SPARKLE_COUNT }, () => {
-    const shape = layer.addChild(new Graphics()
-      .poly([0, -4, 1, -1, 3, 0, 1, 1, 0, 4, -1, 1, -3, 0, -1, -1]).fill(0xffffff))
+  const sparkles = Array.from({ length: SPARKLE_COUNT }, (_, index) => {
+    const bubble = index % 3 === 0
+    const shape = layer.addChild(new Graphics())
+    if (bubble) {
+      shape.circle(0, 0, 5).fill({ color: 0x91ffef, alpha: .16 })
+        .circle(0, 0, 5).stroke({ color: 0xbcfff3, width: 1.5 })
+        .ellipse(-1.5, -2, 1.6, .9).fill(0xffffff)
+    } else {
+      shape.circle(0, 0, index % 2 ? 1.5 : 2.5).fill(0xffffff)
+    }
     shape.visible = false
-    return { shape, x: 0, y: 0, drift: 0, rise: 0, elapsed: 0, duration: 0 }
+    return { shape, bubble, x: 0, y: 0, drift: 0, rise: 0, elapsed: 0, duration: 0 }
   })
   let nextSparkle = 0
   const points = layer.addChild(new Text({
@@ -196,15 +203,17 @@ export function createEffects(layer: Container) {
   }))
   points.anchor.set(0.5)
   points.visible = false
-  const chain = layer.addChild(new Text({
+  const chain = layer.addChild(new Container())
+  const chainPlate = chain.addChild(new Graphics())
+  const chainLabel = chain.addChild(new Text({
     style: {
       fontFamily: 'system-ui, sans-serif', fontWeight: '900', fontSize: 44,
-      fill: 0xbaffef, stroke: { color: 0x062737, width: 8, join: 'round' },
-      dropShadow: { color: 0x031925, alpha: 0.75, blur: 7, distance: 3 },
+      fill: 0xbaffef, stroke: { color: 0x062737, width: 4, join: 'round' },
     },
     resolution: 2,
   }))
-  chain.anchor.set(0.5)
+  chainLabel.anchor.set(0.5)
+  chainLabel.y = -5
   chain.position.set(BOARD_SIZE / 2, CELL * 1.18)
   chain.visible = false
   let chainElapsed = 0
@@ -227,9 +236,18 @@ export function createEffects(layer: Container) {
     if (frame.lifting) return
 
     if (frame.chain >= 2) {
-      chain.text = `${frame.chain}連鎖！`
-      chain.style.fill = frame.chain >= 5 ? 0xffb57c : frame.chain >= 3 ? 0xffe29a : 0xbaffef
-      chainScale = 1 + Math.min(5, frame.chain - 2) * 0.09
+      const tint = frame.chain >= 5 ? 0xffb57c : frame.chain >= 3 ? 0xffe29a : 0xbaffef
+      const segments = Math.min(frame.chain, 5)
+      chainLabel.text = `${frame.chain}連鎖！`
+      chainLabel.style.fill = tint
+      const halfWidth = chainLabel.width / 2 + 17
+      chainPlate.clear()
+        .roundRect(-halfWidth, -36, halfWidth * 2, 74, 23).fill({ color: 0x092a3b, alpha: .96 })
+        .roundRect(-halfWidth, -36, halfWidth * 2, 74, 23).stroke({ color: tint, width: 2 })
+      for (let index = 0; index < segments; index++) {
+        chainPlate.circle((index - (segments - 1) / 2) * 17, 26, 4).stroke({ color: tint, width: 2 })
+      }
+      chainScale = 1 + (segments - 2) * 0.05
       chainElapsed = 0
       chain.visible = true
       updateChain(0, reduced)
@@ -276,10 +294,13 @@ export function createEffects(layer: Container) {
       sparkle.x = xOf(at) + (i * 11 + at * 3) % 25 - 12
       sparkle.y = yOf(at) + (i * 7 + at) % 19 - 9
       sparkle.drift = (i * 13 + at) % 25 - 12
-      sparkle.rise = 25 + (i * 9 + at) % 27
+      sparkle.rise = 25 + (i * 9 + at) % 27 + (sparkle.bubble ? 16 : 0)
       sparkle.elapsed = 0
       sparkle.duration = 360 + (i * 37 + at * 11) % 190
-      sparkle.shape.tint = gems[frame.tiles[at].tile.color].light
+      sparkle.shape.tint = sparkle.bubble ? 0xffffff : gems[frame.tiles[at].tile.color].light
+      sparkle.shape.position.set(sparkle.x, sparkle.y)
+      sparkle.shape.alpha = 1
+      sparkle.shape.scale.set(sparkle.bubble ? .55 : 1.15)
       sparkle.shape.visible = true
     }
   }
@@ -314,7 +335,7 @@ export function createEffects(layer: Container) {
     chainElapsed += deltaMS
     const progress = Math.min(1, chainElapsed / CHAIN_DURATION)
     const bounce = Math.min(1, progress * 3)
-    chain.scale.set(chainScale * (reduced ? 1 : 0.82 + 0.18 * bounce + Math.sin(Math.PI * bounce) * 0.25))
+    chain.scale.set(chainScale * (reduced ? 1 : 0.88 + 0.12 * bounce + Math.sin(Math.PI * bounce) * 0.12))
     chain.alpha = reduced ? 1 : Math.min(1, 0.6 + progress * 8, (1 - progress) * 5)
     chain.visible = progress < 1
   }
@@ -327,9 +348,10 @@ export function createEffects(layer: Container) {
       sparkle.elapsed += deltaMS
       const progress = Math.min(1, sparkle.elapsed / sparkle.duration)
       shape.visible = !reduced && progress < 1
-      shape.position.set(sparkle.x + sparkle.drift * progress, sparkle.y - sparkle.rise * progress)
+      const rise = 1 - (1 - progress) ** 2
+      shape.position.set(sparkle.x + sparkle.drift * Math.sin(Math.PI * rise / 2), sparkle.y - sparkle.rise * rise)
       shape.alpha = (1 - progress) ** 1.4
-      shape.scale.set(1.15 - progress * 0.7)
+      shape.scale.set(sparkle.bubble ? .55 + .7 * rise : 1.15 - progress * 0.7)
     }
   }
 
